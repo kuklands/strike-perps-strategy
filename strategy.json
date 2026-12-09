@@ -1,48 +1,74 @@
 {
   "name": "Degen Desk – Strike Finance perps strategy",
-  "as_of": "2026-12-06",
+  "version": 3,
+  "as_of": "2026-12-09",
   "venue": "Strike Finance (Cardano perps)",
   "subaccount": "DegenMover",
-  "fee_discount": { "referral_code": "Sssebi", "discount_pct": 6, "taker_fee_bps": 4.70 },
+  "fee_discount": { "referral_code": "Sssebi", "discount_pct": 6, "taker_fee_bps": 4.70, "maker_bps": -0.5, "round_trip_taker_bps": 9.4 },
   "markets": ["BTC-USD", "ETH-USD", "SOL-USD", "ADA-USD", "XRP-USD", "HYPE-USD"],
   "market_filters": {
-    "max_spread_bps": 5,
-    "min_24h_volume_usd": 1000000,
-    "min_book_depth_multiple_within_15bps": 100,
+    "max_spread_bps": 3,
+    "min_24h_volume_usd": 500000,
+    "min_entry_side_depth_within_15bps": "100 x order notional",
     "fail_closed_if_data_missing": true
   },
-  "leverage": { "default": 2, "max": 3, "margin_mode": "isolated" },
+  "leverage": { "default": 3, "max": 3, "margin_mode": "isolated", "liquidation_must_be_beyond_stop": true },
   "risk": {
-    "risk_per_trade_pct_of_equity": 2,
-    "total_open_risk_pct_of_equity": 4,
+    "risk_per_trade_pct_of_equity": 1,
+    "total_open_risk_pct_of_equity": 2,
     "max_open_positions": 2,
+    "no_two_positions_same_symbol": true,
+    "new_opens_per_scan": 1,
+    "new_open_refused_if_any_position_lacks_live_stop": true,
     "daily_loss_stop_pct_of_start_of_day_equity": 6,
     "day_resets": "00:00 Europe/Riga",
-    "market_order_slippage_cap_pct": 0.5,
-    "stop_required": "hard stop on exchange with every entry, or close immediately"
+    "loss_breaker": "after 2 consecutive losing closes, no new opens for 3 hours after the last one",
+    "drawdown_halt": "equity at least 12% below its peak (realized high-water mark) creates a halt; new opens stay blocked until the owner clears it",
+    "market_entry_slippage_cap_bps": 15,
+    "close_slippage_caps_pct": { "manual_or_time_stop_close": 1, "emergency_close": 2, "kill_switch": 2 },
+    "stop_required": "reduce-only stop placed right after the fill, verified and retried once; if it is not live, the position is closed at market"
   },
   "signals": {
-    "entry_timeframe": "5m (closed candles)",
-    "trend_filter": "1h EMA 9/21/50 aligned with trade direction",
-    "indicators": ["EMA 9/21/50 on 5m and 1h", "RSI 14 on 5m/15m/1h", "ATR 14 on 15m", "BTC 5m context", "1h volume vs 24h average"],
-    "min_reward_to_risk": 1.5,
-    "no_chasing": true
+    "entry_timeframe": "closed 30-minute candles",
+    "levels": "swing highs and lows on the 30-minute, 1-hour and 4-hour charts",
+    "trigger": "the last closed 30-minute candle closes beyond a swing level that the previous candle had not closed beyond (long: above a swing high; short: below a swing low)",
+    "trend_filter": "prefer setups aligned with the 1-hour and 4-hour trend (EMA 9/21); countertrend only if clearly strong",
+    "indicators": ["ATR 14 on 30m/1h/4h", "RSI 14 on 30m/1h/4h", "30m relative volume", "swing highs/lows on 30m/1h/4h", "4h trend (EMA 9/21)"],
+    "max_trigger_age_min": 35,
+    "trigger_time_must_be_30m_close": "within 2 minutes of a :00 or :30 close; no more than 2 minutes in the future",
+    "no_chase": "refuse if entry is more than 0.7 x 30-minute ATR past the trigger level",
+    "min_reward_to_risk_tp1": 1.5,
+    "min_reward_to_risk_tp2_if_given": 2.0,
+    "rr_measured_at": "worst-case fill (touch price +/- 15 bps for market entries)",
+    "stop": "structure stop beyond the broken level or the recent 30-minute/1-hour swing; required on every open",
+    "missing_candle": "if Strike has no latest closed 30-minute candle for a symbol, that symbol is skipped for that scan",
+    "second_position_same_direction": "only if it is an independent, clearly strong setup on another symbol and the first position's stop is already at breakeven or better"
   },
   "exits": {
-    "tp1": "close half the position",
-    "after_tp1": "move stop to breakeven plus 12 bps fee buffer",
-    "tp2": "remaining half, with a trailing stop of about 0.9%",
-    "trail_allowed_range_pct": [0.1, 5]
+    "tp1": "about 1.5R or more (minimum 1.5R at the worst-case fill), close half",
+    "tp2": "about 2.5R or more (floor 2.0R), remaining half",
+    "runner_trail": "native trailing stop on the TP2 half, placed at entry and activated at TP1; callback = 30-minute ATR as a percent of price, clamped to 0.5-3%",
+    "after_tp1": "stop moves to breakeven plus 18 bps (BTC/ETH) or 20 bps (other markets); a trailing stop is placed if none is live",
+    "time_stop_hours": 12,
+    "event_exit": "an open position is closed if a news-blackout window starts within the next 30 minutes"
   },
   "schedule": {
-    "scan_interval_minutes": 20,
-    "quiet_hours_riga": "03:00-07:00",
+    "entry_scan": "at :01 and :31 Europe/Riga, right after each 30-minute candle closes",
+    "quiet_hours_riga": "03:00-07:00, no entry scans",
+    "position_manager": "a script checks open positions every 90 seconds, 24/7: keeps a hard stop on every position, breakeven after TP1, trailing stop, 12-hour time-stop, drawdown tracking",
     "news_blackout": {
-      "window_hours": 2,
-      "events": ["US jobs report", "FOMC (9 Dec 2026, 21:00 Riga)"],
-      "action": "no new entries; close open trades when blackout starts"
+      "window": "2 hours before to 1 hour after each release (FOMC: until 1.5 hours after the statement)",
+      "action": "no new opens inside a window",
+      "upcoming_events_riga": [
+        "FOMC 9 Dec 2026, 21:00 (window 19:00-22:30)",
+        "US CPI 10 Dec 2026, 15:30 (window 13:30-16:30)",
+        "US jobs report 8 Jan 2027, 15:30 (window 13:30-16:30)",
+        "US CPI 13 Jan 2027, 15:30 (window 13:30-16:30)",
+        "FOMC 27 Jan 2027, 21:00 (window 19:00-22:30)"
+      ],
+      "calendar_valid_until": "31 Jan 2027; new opens are refused if the event calendar is missing or expired"
     }
   },
-  "records": { "ledger": "ledger.json", "tax_rate_pct": 25.5 },
-  "kill_switch": "Revoke the Strike API key, or tell Degen Desk to pause"
+  "kill_switch": "one command closes every position (reduce-only), cancels all orders, confirms the account is flat and sets a halt so new opens stay blocked until the owner clears it. Revoking the API key is done manually in the Strike UI.",
+  "records": { "ledger": "ledger.json (private, not published)", "tax_rate_pct": 25.5, "tax_note": "record only, not verified" }
 }
